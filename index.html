@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>모바일 도로 레이싱</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #222;
+        }
+        canvas {
+            display: block;
+            touch-action: none;
+        }
+        #ui-layer {
+            position: absolute;
+            top: env(safe-area-inset-top, 20px);
+            left: 0;
+            right: 0;
+            padding: 0 20px;
+            display: flex;
+            justify-content: space-between;
+            color: white;
+            pointer-events: none;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+        }
+        .score-display {
+            background: rgba(0,0,0,0.5);
+            padding: 8px 16px;
+            border-radius: 20px;
+            backdrop-filter: blur(5px);
+            font-weight: 800;
+            font-size: 1.25rem;
+        }
+        #game-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 100;
+            padding: 2rem;
+        }
+        .guide-text {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.4);
+            font-size: 0.9rem;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui-layer">
+        <div class="score-display">
+            <span class="text-blue-400">SCORE</span> <span id="score">0</span> / 500
+        </div>
+    </div>
+
+    <div class="guide-text">화면을 터치하여 자동차를 움직이세요</div>
+
+    <div id="game-screen">
+        <h1 id="status-title" class="text-5xl font-black mb-2 italic">GAME OVER</h1>
+        <p id="status-message" class="text-xl text-gray-300 mb-8 font-medium">점수가 0점 미만이 되었습니다.</p>
+        
+        <div class="bg-white/10 p-6 rounded-2xl mb-8 w-full max-w-xs text-center border border-white/20">
+            <p class="text-gray-400 uppercase tracking-widest text-sm mb-1">최종 점수</p>
+            <p id="final-score" class="text-5xl font-bold">0</p>
+        </div>
+
+        <button onclick="resetGame()" class="w-full max-w-xs bg-blue-600 hover:bg-blue-500 text-white py-4 rounded-2xl font-bold text-xl shadow-lg shadow-blue-900/20 active:scale-95 transition-all">
+            다시 시작하기
+        </button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const gameScreen = document.getElementById('game-screen');
+    const statusTitle = document.getElementById('status-title');
+    const statusMessage = document.getElementById('status-message');
+    const finalScoreElement = document.getElementById('final-score');
+
+    let width, height;
+    let score = 0;
+    let gameActive = false;
+    let roadOffset = 0;
+    let itemTimer;
+    let items = [];
+
+    const car = {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        targetX: 0,
+        color: '#ff3b30'
+    };
+
+    const itemTypes = [
+        { type: 'candy', char: '🍬', score: 10 },
+        { type: 'star', char: '⭐', score: 20 },
+        { type: 'bomb', char: '💣', score: -50 }
+    ];
+
+    function resize() {
+        const dpr = window.devicePixelRatio || 1;
+        width = window.innerWidth;
+        height = window.innerHeight;
+        
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        canvas.style.width = width + 'px';
+        canvas.style.height = height + 'px';
+        ctx.scale(dpr, dpr);
+
+        car.width = Math.min(width * 0.15, 60);
+        car.height = car.width * 1.6;
+        car.y = height - (car.height + 60);
+        
+        if (!gameActive) {
+            car.x = width / 2 - car.width / 2;
+            car.targetX = car.x;
+        }
+    }
+
+    function init() {
+        resize();
+        score = 0;
+        items = [];
+        scoreElement.innerText = score;
+        gameActive = true;
+        gameScreen.style.display = 'none';
+        
+        if (itemTimer) clearInterval(itemTimer);
+        itemTimer = setInterval(createItem, 800);
+        
+        requestAnimationFrame(gameLoop);
+    }
+
+    function handleTouch(e) {
+        if (!gameActive) return;
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        car.targetX = Math.max(0, Math.min(width - car.width, clientX - car.width / 2));
+    }
+
+    window.addEventListener('touchstart', (e) => {
+        if(e.target.tagName !== 'BUTTON') e.preventDefault();
+        handleTouch(e);
+    }, { passive: false });
+
+    window.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        handleTouch(e);
+    }, { passive: false });
+
+    window.addEventListener('mousemove', handleTouch);
+
+    function createItem() {
+        if (!gameActive) return;
+        const type = itemTypes[Math.floor(Math.random() * itemTypes.length)];
+        const size = Math.min(width * 0.12, 45);
+        items.push({
+            x: Math.random() * (width - size),
+            y: -size,
+            size: size,
+            speed: (height * 0.005) + Math.random() * (height * 0.005),
+            ...type
+        });
+    }
+
+    function endGame(win) {
+        gameActive = false;
+        clearInterval(itemTimer);
+        gameScreen.style.display = 'flex';
+        finalScoreElement.innerText = score;
+
+        if (win) {
+            statusTitle.innerText = "MISSION CLEAR";
+            statusTitle.className = "text-5xl font-black mb-2 italic text-yellow-400";
+            statusMessage.innerText = "500점을 달성했습니다!";
+        } else {
+            statusTitle.innerText = "GAME OVER";
+            statusTitle.className = "text-5xl font-black mb-2 italic text-red-500";
+            statusMessage.innerText = "점수가 0점 미만이 되었습니다.";
+        }
+    }
+
+    function drawRoad() {
+        ctx.fillStyle = '#333';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.setLineDash([40, 40]);
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(width / 2, 0);
+        ctx.lineTo(width / 2, height);
+        ctx.lineDashOffset = -roadOffset;
+        ctx.stroke();
+        
+        roadOffset += height * 0.01;
+    }
+
+    function drawCar() {
+        car.x += (car.targetX - car.x) * 0.25;
+
+        ctx.save();
+        ctx.translate(car.x, car.y);
+        
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(4, 4, car.width, car.height);
+
+        ctx.fillStyle = car.color;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, car.width, car.height, 8);
+        ctx.fill();
+
+        ctx.fillStyle = '#111';
+        ctx.fillRect(car.width * 0.15, car.height * 0.15, car.width * 0.7, car.height * 0.2);
+
+        ctx.fillStyle = '#fff700';
+        ctx.fillRect(0, 5, car.width * 0.2, 4);
+        ctx.fillRect(car.width * 0.8, 5, car.width * 0.2, 4);
+
+        ctx.restore();
+    }
+
+    function updateItems() {
+        for (let i = items.length - 1; i >= 0; i--) {
+            const item = items[i];
+            item.y += item.speed;
+
+            if (
+                item.x < car.x + car.width &&
+                item.x + item.size > car.x &&
+                item.y < car.y + car.height &&
+                item.y + item.size > car.y
+            ) {
+                score += item.score;
+                scoreElement.innerText = score;
+                items.splice(i, 1);
+
+                if (score >= 500) {
+                    endGame(true);
+                    return;
+                } else if (score < 0) {
+                    score = 0;
+                    scoreElement.innerText = score;
+                    endGame(false);
+                    return;
+                }
+                continue;
+            }
+
+            if (item.y > height) items.splice(i, 1);
+        }
+    }
+
+    function drawItems() {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        items.forEach(item => {
+            ctx.font = `${item.size}px Arial`;
+            ctx.fillText(item.char, item.x + item.size / 2, item.y + item.size / 2);
+        });
+    }
+
+    function gameLoop() {
+        if (!gameActive) return;
+        drawRoad();
+        updateItems();
+        drawItems();
+        drawCar();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function resetGame() {
+        init();
+    }
+
+    window.addEventListener('resize', resize);
+    window.onload = init;
+</script>
+</body>
+</html>
